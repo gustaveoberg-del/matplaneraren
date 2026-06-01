@@ -85,6 +85,8 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
 
+    setSchedule([]);
+    
     async function loadDishes() {
       const { data, error } = await supabase
         .from("dishes")
@@ -412,10 +414,11 @@ async function nukeAllDishes() {
   setMessage(`Nukade ${data?.length ?? 0} rätter.`);
 }
 
-  async function logout() {
-    await supabase.auth.signOut();
-    setUser(null);
-  }
+ async function logout() {
+  setSchedule([]);
+  await supabase.auth.signOut();
+  setUser(null);
+}
 
   function importExcel(event) {
     const file = event.target.files?.[0];
