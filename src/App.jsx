@@ -24,6 +24,19 @@ import { parseExcelRows } from "./utils/importParser";
 import { loadFromStorage, reviveScheduleDates, saveToStorage } from "./utils/storage";
 import { normalizeTag } from "./utils/tags";
 
+function toLocalDateString(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function fromLocalDateString(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [dishes, setDishes] = useState([]);
@@ -85,23 +98,50 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
 
-    setSchedule([]);
-    
-    async function loadDishes() {
-      const { data, error } = await supabase
+    async function loadUserData() {
+      const { data: dishesData, error: dishesError } = await supabase
         .from("dishes")
         .select("*")
         .order("created_at", { ascending: false });
 
-      if (error) {
-        console.error(error);
+      if (dishesError) {
+        console.error(dishesError);
         return;
       }
 
-      setDishes(data || []);
+      const loadedDishes = dishesData || [];
+      setDishes(loadedDishes);
+
+      const { data: scheduleData, error: scheduleError } = await supabase
+        .from("schedule_items")
+        .select("*")
+        .order("date", { ascending: true });
+
+      if (scheduleError) {
+        console.error(scheduleError);
+        setSchedule([]);
+        return;
+      }
+
+      const rebuiltSchedule = (scheduleData || []).map((item) => {
+        const dish = loadedDishes.find(
+          (dish) => dish.id === item.dish_id
+        );
+
+        return {
+          id: item.id,
+          date: fromLocalDateString(item.date),
+          dish: dish ?? null,
+          forcedTag: item.forced_tag ?? "",
+          manuallyForced: item.manually_forced ?? false,
+          downvoted: item.downvoted ?? false,
+        };
+      });
+
+      setSchedule(rebuiltSchedule);
     }
 
-    loadDishes();
+    loadUserData();
   }, [user]);
 
   useEffect(() => saveToStorage("matplaneraren-custom-tags", customTags), [customTags]);
@@ -114,54 +154,54 @@ export default function App() {
   if (!user) return <LoginScreen />;
 
   async function addDish() {
-  if (!newName.trim()) return;
+    if (!newName.trim()) return;
 
-  const newDish = {
-    user_id: user.id,
-    name: newName.trim(),
-    tags: selectedTags,
-    difficulty,
-    fatigue: 0,
-  };
+    const newDish = {
+      user_id: user.id,
+      name: newName.trim(),
+      tags: selectedTags,
+      difficulty,
+      fatigue: 0,
+    };
 
-  const { data, error } = await supabase
-    .from("dishes")
-    .insert([newDish])
-    .select();
+    const { data, error } = await supabase
+      .from("dishes")
+      .insert([newDish])
+      .select();
 
-  if (error) {
-    setMessage("Kunde inte spara rätt.");
-    console.error(error);
-    return;
+    if (error) {
+      setMessage("Kunde inte spara rätt.");
+      console.error(error);
+      return;
+    }
+
+    setDishes((current) => [...current, data[0]]);
+
+    setNewName("");
+    setSelectedTags([]);
+    setDifficulty("vardag");
+
+    setMessage("Rätt sparad i molnet.");
   }
 
-  setDishes((current) => [...current, data[0]]);
+  async function deleteDish(id) {
+    const { error } = await supabase
+      .from("dishes")
+      .delete()
+      .eq("id", id);
 
-  setNewName("");
-  setSelectedTags([]);
-  setDifficulty("vardag");
+    if (error) {
+      console.error(error);
+      setMessage("Kunde inte ta bort rätt.");
+      return;
+    }
 
-  setMessage("Rätt sparad i molnet.");
-}
+    setDishes((current) =>
+      current.filter((dish) => dish.id !== id)
+    );
 
- async function deleteDish(id) {
-  const { error } = await supabase
-    .from("dishes")
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    console.error(error);
-    setMessage("Kunde inte ta bort rätt.");
-    return;
+    setMessage("Rätt borttagen.");
   }
-
-  setDishes((current) =>
-    current.filter((dish) => dish.id !== id)
-  );
-
-  setMessage("Rätt borttagen.");
-}
 
   function startEditDish(dish) {
     setEditingDish({ ...dish, tags: [...dish.tags] });
@@ -181,49 +221,88 @@ export default function App() {
     });
   }
 
-async function saveEditedDish() {
-  if (!editingDish?.name.trim()) return;
+  async function saveEditedDish() {
+    if (!editingDish?.name.trim()) return;
 
-  const updatedDish = {
-    name: editingDish.name.trim(),
-    tags: editingDish.tags,
-    difficulty: editingDish.difficulty,
-  };
+    const updatedDish = {
+      name: editingDish.name.trim(),
+      tags: editingDish.tags,
+      difficulty: editingDish.difficulty,
+    };
 
-  const { error } = await supabase
-    .from("dishes")
-    .update(updatedDish)
-    .eq("id", editingDish.id);
+    const { error } = await supabase
+      .from("dishes")
+      .update(updatedDish)
+      .eq("id", editingDish.id);
 
-  if (error) {
-    console.error(error);
-    setMessage("Kunde inte spara ändringar.");
-    return;
-  }
+    if (error) {
+      console.error(error);
+      setMessage("Kunde inte spara ändringar.");
+      return;
+    }
 
-  setDishes((current) =>
-    current.map((dish) =>
-      dish.id === editingDish.id
-        ? {
+    setDishes((current) =>
+      current.map((dish) =>
+        dish.id === editingDish.id
+          ? {
             ...dish,
             ...updatedDish,
           }
-        : dish
-    )
-  );
+          : dish
+      )
+    );
 
-  setEditingDish(null);
+    setEditingDish(null);
 
-  setMessage("Ändringar sparade.");
-}
+    setMessage("Ändringar sparade.");
+  }
 
-  function regenerateSchedule() {
+  async function regenerateSchedule() {
     if (dishes.length < 3) {
       setMessage("Lägg till minst 3 rätter först.");
       return;
     }
-    setSchedule(generateSchedule(dishes, getPlanDays(weeksToShow, scheduleStartMode), dayRules, tuning));
-    setMessage("Nytt schema genererat.");
+
+    const newSchedule = generateSchedule(
+      dishes,
+      getPlanDays(weeksToShow, scheduleStartMode),
+      dayRules,
+      tuning
+    );
+
+    setSchedule(newSchedule);
+
+    const rows = newSchedule.map((item) => ({
+      user_id: user.id,
+      date: toLocalDateString(item.date),
+      dish_id: item.dish?.id ?? null,
+      forced_tag: item.forcedTag ?? "",
+      manually_forced: item.manuallyForced ?? false,
+      downvoted: item.downvoted ?? false,
+    }));
+
+    const { error: deleteError } = await supabase
+      .from("schedule_items")
+      .delete()
+      .eq("user_id", user.id);
+
+    if (deleteError) {
+      console.error(deleteError);
+      setMessage("Kunde inte rensa gammalt schema.");
+      return;
+    }
+
+    const { error: insertError } = await supabase
+      .from("schedule_items")
+      .insert(rows);
+
+    if (insertError) {
+      console.error(insertError);
+      setMessage("Kunde inte spara schema.");
+      return;
+    }
+
+    setMessage("Nytt schema genererat och sparat.");
   }
 
   function decayFatigue() {
@@ -378,54 +457,55 @@ async function saveEditedDish() {
     setDayRules(DEFAULT_DAY_RULES);
   }
 
-async function nukeAllDishes() {
-  console.log("NUKE CLICKED", {
-    nukeArmed,
-    user,
-    dishes,
-  });
+  async function nukeAllDishes() {
+    console.log("NUKE CLICKED", {
+      nukeArmed,
+      user,
+      dishes,
+    });
 
-  if (!nukeArmed) {
-    setMessage("Tryck ARMERA NUKE först.");
-    return;
+    if (!nukeArmed) {
+      setMessage("Tryck ARMERA NUKE först.");
+      return;
+    }
+
+    const ids = dishes.map((dish) => dish.id);
+
+    console.log("NUKE IDS", ids);
+
+    const { data, error } = await supabase
+      .from("dishes")
+      .delete()
+      .in("id", ids)
+      .select();
+
+    console.log("NUKE RESULT", { data, error });
+
+    if (error) {
+      setMessage("Kunde inte nukea databasen.");
+      return;
+    }
+
+    setDishes([]);
+    setSchedule([]);
+    setImportStats(null);
+    setNukeArmed(false);
+    setMessage(`Nukade ${data?.length ?? 0} rätter.`);
   }
 
-  const ids = dishes.map((dish) => dish.id);
-
-  console.log("NUKE IDS", ids);
-
-  const { data, error } = await supabase
-    .from("dishes")
-    .delete()
-    .in("id", ids)
-    .select();
-
-  console.log("NUKE RESULT", { data, error });
-
-  if (error) {
-    setMessage("Kunde inte nukea databasen.");
-    return;
+  async function logout() {
+    setSchedule([]);
+    await supabase.auth.signOut();
+    setUser(null);
   }
-
-  setDishes([]);
-  setSchedule([]);
-  setImportStats(null);
-  setNukeArmed(false);
-  setMessage(`Nukade ${data?.length ?? 0} rätter.`);
-}
-
- async function logout() {
-  setSchedule([]);
-  await supabase.auth.signOut();
-  setUser(null);
-}
 
   function importExcel(event) {
     const file = event.target.files?.[0];
     if (!file) return;
 
-        const reader = new FileReader();
-        reader.onload = async (loadEvent) => {      try {
+    const reader = new FileReader();
+    reader.onload = async (loadEvent) => {
+      try {
         const data = new Uint8Array(loadEvent.target.result);
         const workbook = XLSX.read(data, { type: "array" });
         const result = parseExcelRows(workbook);
@@ -466,32 +546,33 @@ async function nukeAllDishes() {
           tags: dish.tags.filter((tag) => allTags.includes(tag)),
         }));
 
-const dishesForDatabase = cleanedDishes.map((dish) => ({
-  user_id: user.id,
-  name: dish.name,
-  tags: dish.tags,
-  difficulty: dish.difficulty,
-  fatigue: dish.fatigue ?? 0,
-}));
+        const dishesForDatabase = cleanedDishes.map((dish) => ({
+          user_id: user.id,
+          name: dish.name,
+          tags: dish.tags,
+          difficulty: dish.difficulty,
+          fatigue: dish.fatigue ?? 0,
+        }));
 
-const { data: insertedDishes, error } = await supabase
-  .from("dishes")
-  .insert(dishesForDatabase)
-  .select();
+        const { data: insertedDishes, error } = await supabase
+          .from("dishes")
+          .insert(dishesForDatabase)
+          .select();
 
-if (error) {
-  console.error(error);
-  setMessage("Kunde inte importera till databasen.");
-  setImportStats(stats);
-  return;
-}
+        if (error) {
+          console.error(error);
+          setMessage("Kunde inte importera till databasen.");
+          setImportStats(stats);
+          return;
+        }
 
-setDishes((current) => [...insertedDishes, ...current]);
+        setDishes((current) => [...insertedDishes, ...current]);
 
-setMessage(
-  `Importerade ${insertedDishes.length} maträtter till molnet.`
-);
-setImportStats(stats);      } catch {
+        setMessage(
+          `Importerade ${insertedDishes.length} maträtter till molnet.`
+        );
+        setImportStats(stats);
+      } catch {
         setMessage("Kunde inte läsa filen. Testa .xlsx eller .csv och kontrollera formatet.");
         setImportStats(null);
       }
