@@ -1,8 +1,11 @@
-
 @import url("https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap");
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  background: #f4e7c5;
 }
 
 body {
@@ -10,6 +13,7 @@ body {
   font-family: "Press Start 2P", monospace;
   background: #f4e7c5;
   image-rendering: pixelated;
+  min-width: 100%;
 }
 
 button,
@@ -42,11 +46,23 @@ input {
   padding: 20px;
 }
 
-.login-layout,
-.main-grid {
+.login-layout {
   display: grid;
   grid-template-columns: 0.85fr 1.4fr;
   gap: 20px;
+}
+
+.login-layout {
+  display: grid;
+  grid-template-columns: 0.85fr 1.4fr;
+  gap: 20px;
+}
+
+.main-grid {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  gap: 20px;
+  align-items: start;
 }
 
 .hero-card {
@@ -164,6 +180,8 @@ button:disabled {
 .side-column {
   display: grid;
   gap: 20px;
+  align-content: start;
+  align-items: start;
 }
 
 .section-title,
@@ -210,6 +228,8 @@ button:disabled {
 .dish-list {
   display: grid;
   gap: 12px;
+  min-height: 500px;
+  align-content: start;
 }
 
 .dish-card {
@@ -373,6 +393,7 @@ button:disabled {
 }
 
 @media (max-width: 1000px) {
+
   .login-layout,
   .main-grid,
   .calendar-grid {
@@ -388,7 +409,14 @@ button:disabled {
   }
 }
 
-h1, h2, h3, p, button, input, .tag-button, .tag-chip {
+h1,
+h2,
+h3,
+p,
+button,
+input,
+.tag-button,
+.tag-chip {
   color: #1f1f1f;
 }
 
@@ -470,15 +498,14 @@ h1, h2, h3, p, button, input, .tag-button, .tag-chip {
 }
 
 .week-days-row {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .week-day-card {
-  border: 3px solid #1f1f1f;
-  padding: 10px;
-  min-height: 180px;
+  width: 120px;
+  flex: 0 0 120px;
 }
 
 .week-day-card h4 {
@@ -492,7 +519,8 @@ h1, h2, h3, p, button, input, .tag-button, .tag-chip {
 
 @media (max-width: 1000px) {
   .week-days-row {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: wrap;
   }
 }
 
@@ -643,4 +671,104 @@ h1, h2, h3, p, button, input, .tag-button, .tag-chip {
   background: #fff8df;
   border: 3px solid #1f1f1f;
   padding: 8px;
+}
+
+.dish-list-card {
+  min-height: 760px;
+  min-width: 0;
+}
+
+
+
+.dish-controls {
+  background: #fff3d1;
+  padding: 12px;
+  margin-bottom: 16px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.dish-controls .start-mode-row,
+.dish-controls .tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.dish-controls .tag-button,
+.dish-controls .view-button {
+  width: auto;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.dish-card-header,
+.dish-card-header>div:first-child {
+  min-width: 0;
+}
+
+.dish-name,
+.dish-meta {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+
+
+.week-days-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.week-day-card {
+  border: 3px solid #1f1f1f;
+  padding: 10px;
+  min-height: 180px;
+
+  width: 120px;
+  flex: 0 0 120px;
+}
+
+
+
+
+@media (max-width: 1000px) {
+
+  .app-shell,
+  .main-grid,
+  .calendar-section,
+  .week-block,
+  .week-days-row {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .main-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .week-days-row {
+    grid-template-columns: 1fr;
+  }
+
+  .week-day-card {
+    width: 100%;
+  }
+}
+
+.week-days-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.week-days-wrap>.week-day-card {
+  width: 120px;
+  flex: 0 0 120px;
 }

@@ -44,11 +44,16 @@ export default function App() {
   const [customTags, setCustomTags] = useState(() => loadFromStorage("matplaneraren-custom-tags", []));
   const [askAboutExcelTags, setAskAboutExcelTags] = useState(() => loadFromStorage("matplaneraren-ask-excel-tags", false));
   const [dayRules, setDayRules] = useState(() => loadFromStorage("matplaneraren-day-rules", DEFAULT_DAY_RULES));
+  const [weeklyRequirements, setWeeklyRequirements] = useState(() =>
+    loadFromStorage("matplaneraren-weekly-requirements", [])
+  );
   const [weeksToShow, setWeeksToShow] = useState(() => loadFromStorage("matplaneraren-weeks-to-show", 4));
   const [scheduleStartMode, setScheduleStartMode] = useState(() => loadFromStorage("matplaneraren-start-mode", "current"));
   const [tuning, setTuning] = useState(() => loadFromStorage("matplaneraren-tuning", DEFAULT_TUNING));
 
   const [viewMode, setViewMode] = useState("week");
+  const [dishSortMode, setDishSortMode] = useState("newest");
+  const [dishTagFilter, setDishTagFilter] = useState("all");
   const [showSettings, setShowSettings] = useState(false);
   const [editingDish, setEditingDish] = useState(null);
   const [pendingImport, setPendingImport] = useState(null);
@@ -59,7 +64,7 @@ export default function App() {
   const [selectedTags, setSelectedTags] = useState([]);
   const [difficulty, setDifficulty] = useState("vardag");
   const [newTag, setNewTag] = useState("");
-  const [forceTagDraft, setForceTagDraft] = useState("");
+  const [forceTagDraft, setForceTagDraft] = useState([]);
   const [manualDishDraft, setManualDishDraft] = useState("");
 
   const [message, setMessage] = useState("");
@@ -67,7 +72,44 @@ export default function App() {
   const [nukeArmed, setNukeArmed] = useState(false);
 
   const allTags = useMemo(() => [...new Set([...DEFAULT_TAGS, ...customTags])], [customTags]);
+  const dishCount = dishes.length;
   const weeklySchedule = useMemo(() => groupScheduleByWeek(schedule), [schedule]);
+  const sortedDishes = useMemo(() => {
+    const difficultyOrder = {
+      enkel: 1,
+      vardag: 2,
+      avancerad: 3,
+      "ej vald": 4,
+    };
+
+    const filteredDishes =
+      dishTagFilter === "all"
+        ? dishes
+        : dishes.filter((dish) => dish.tags.includes(dishTagFilter));
+
+    return [...filteredDishes].sort((a, b) => {
+      if (dishSortMode === "nameAsc") {
+        return a.name.localeCompare(b.name, "sv-SE");
+      }
+
+      if (dishSortMode === "nameDesc") {
+        return b.name.localeCompare(a.name, "sv-SE");
+      }
+
+      if (dishSortMode === "fatigue") {
+        return b.fatigue - a.fatigue;
+      }
+
+      if (dishSortMode === "difficulty") {
+        return (
+          (difficultyOrder[a.difficulty] ?? 99) -
+          (difficultyOrder[b.difficulty] ?? 99)
+        );
+      }
+
+      return new Date(b.created_at ?? 0) - new Date(a.created_at ?? 0);
+    });
+  }, [dishes, dishSortMode, dishTagFilter]);
   const visibleTitle = useMemo(() => {
     const first = schedule[0]?.date ?? todayAtMidnight();
 
@@ -150,6 +192,7 @@ export default function App() {
   useEffect(() => saveToStorage("matplaneraren-weeks-to-show", weeksToShow), [weeksToShow]);
   useEffect(() => saveToStorage("matplaneraren-start-mode", scheduleStartMode), [scheduleStartMode]);
   useEffect(() => saveToStorage("matplaneraren-tuning", tuning), [tuning]);
+  useEffect(() => saveToStorage("matplaneraren-weekly-requirements", weeklyRequirements), [weeklyRequirements]);
 
   if (!user) return <LoginScreen />;
 
@@ -267,7 +310,8 @@ export default function App() {
       dishes,
       getPlanDays(weeksToShow, scheduleStartMode),
       dayRules,
-      tuning
+      tuning,
+      weeklyRequirements
     );
 
     setSchedule(newSchedule);
@@ -349,47 +393,90 @@ export default function App() {
 
   function openForceMenu(item) {
     setForceMenuItem(item);
-    setForceTagDraft(item.forcedTag || "");
+    setForceTagDraft(item.forcedTags || (item.forcedTag ? [item.forcedTag] : []));
     setManualDishDraft("");
   }
 
   function closeForceMenu() {
     setForceMenuItem(null);
-    setForceTagDraft("");
+    setForceTagDraft([]);
     setManualDishDraft("");
   }
 
+  function toggleForceTag(tag) {
+    setForceTagDraft((current) =>
+      current.includes(tag)
+        ? current.filter((item) => item !== tag)
+        : [...current, tag]
+    );
+  }
+
   function applyForcedTag() {
-    if (!forceMenuItem || !forceTagDraft) return;
-    setSchedule((current) => current.map((row, index) => {
-      if (row.id !== forceMenuItem.id) return row;
-      const previousDish = current[index - 1]?.dish;
-      const nextDish = chooseBestDish({
-        dishes,
-        date: row.date,
-        previousDish,
-        schedule: current,
-        index,
-        dayRules,
-        forcedTag: forceTagDraft,
-        tuning,
-        excludeDishId: row.dish?.id,
-      });
+    if (!forceMenuItem || forceTagDraft.length === 0) return;
 
-      if (!nextDish) {
-        setMessage(`Hittade ingen rätt med taggen ${forceTagDraft}.`);
-        return row;
-      }
+    setSchedule((current) =>
+      current.map((row, index) => {
+        if (row.id !== forceMenuItem.id) return row;
 
-      setMessage(`Force majeure: ${forceTagDraft} på ${dateLabel(row.date)}.`);
-      return {
-        ...row,
-        dish: nextDish,
-        forcedTag: forceTagDraft,
-        manuallyForced: false,
-        downvoted: true,
-      };
-    }));
+        const currentDate = row.date;
+        const currentWeek = groupScheduleByWeek(current).find((weekGroup) =>
+          weekGroup.items.some((item) => item.id === row.id)
+        );
+
+        const blockedDishIds = new Set();
+
+        if (currentWeek) {
+          const allWeeks = groupScheduleByWeek(current);
+          const currentWeekIndex = allWeeks.findIndex((weekGroup) =>
+            weekGroup.items.some((item) => item.id === row.id)
+          );
+
+          const weeksToBlock = allWeeks.slice(
+            currentWeekIndex,
+            currentWeekIndex + 2
+          );
+
+          weeksToBlock.forEach((weekGroup) => {
+            weekGroup.items.forEach((item) => {
+              if (item.id !== row.id && item.dish?.id) {
+                blockedDishIds.add(item.dish.id);
+              }
+            });
+          });
+        }
+
+        const nextDish = chooseBestDish({
+          dishes: dishes.filter((dish) => !blockedDishIds.has(dish.id)),
+          date: currentDate,
+          previousDish: current[index - 1]?.dish,
+          schedule: current,
+          index,
+          dayRules,
+          forcedTags: forceTagDraft,
+          tuning,
+          excludeDishId: row.dish?.id,
+        });
+
+        if (!nextDish) {
+          setMessage(`Hittade ingen annan rätt med taggen ${forceTagDraft.join(", ")}.`);
+          return row;
+        }
+
+        setMessage(
+          `Force majeure: ${forceTagDraft.join(", ")} på ${dateLabel(row.date)}.`
+        );
+
+        return {
+          ...row,
+          dish: nextDish,
+          forcedTag: forceTagDraft[0],
+          forcedTags: forceTagDraft,
+          manuallyForced: false,
+          downvoted: true,
+        };
+      })
+    );
+
     closeForceMenu();
   }
 
@@ -682,13 +769,25 @@ export default function App() {
 
               <div className="settings-panel pixel-card inner">
                 <h3>{weekdayName(forceMenuItem.date)} · {dateLabel(forceMenuItem.date)}</h3>
-                <p className="hint">VÄLJ EN TAGG SOM SKA TVINGAS IN JUST DEN HÄR DAGEN.</p>
+                <p className="hint">VÄLJ EN FLERA TAGGAR SOM SKA TVINGAS IN JUST DEN HÄR DAGEN.</p>
                 <div className="tag-list force-tag-list">
                   {allTags.map((tag) => (
-                    <button key={tag} onClick={() => setForceTagDraft(tag)} className={forceTagDraft === tag ? "tag-button active" : "tag-button"}>{tag}</button>
+                    <button
+                      key={tag}
+                      onClick={() => toggleForceTag(tag)}
+                      className={forceTagDraft.includes(tag) ? "tag-button active" : "tag-button"}
+                    >
+                      {tag}
+                    </button>
                   ))}
                 </div>
-                <button className="primary-button full" onClick={applyForcedTag} disabled={!forceTagDraft}>FORCEA TAGG</button>
+                <button
+                  className="primary-button full"
+                  onClick={applyForcedTag}
+                  disabled={forceTagDraft.length === 0}
+                >
+                  FORCEA VALDA TAGGAR
+                </button>
               </div>
 
               <div className="settings-panel pixel-card inner manual-force-panel">
@@ -832,7 +931,86 @@ export default function App() {
                 </div>
                 <button className="ghost-button full" onClick={clearDayRules}>NOLLSTÄLL VECKODAGSREGLER</button>
               </div>
+              <div className="settings-panel pixel-card inner">
+                <h3>VECKOKRAV</h3>
 
+                {weeklyRequirements.map((rule, index) => (
+                  <div key={`${rule.tag}-${index}`} className="force-row">
+                    <span>
+                      {rule.tag} · {rule.type === "max" ? "MAX" : "MINST"} {rule.count} PER VECKA
+                    </span>
+
+                    <button
+                      className="delete-button"
+                      onClick={() =>
+                        setWeeklyRequirements((current) =>
+                          current.filter((_, i) => i !== index)
+                        )
+                      }
+                    >
+                      X
+                    </button>
+                  </div>
+                ))}
+
+                <div className="tag-list">
+                  {allTags.map((tag) => (
+                    <React.Fragment key={`weekly-${tag}`}>
+                      <button
+                        className="tag-button"
+                        disabled={weeklyRequirements.some(
+                          (rule) => rule.tag === tag && rule.type === "max"
+                        )}
+                        onClick={() =>
+                          setWeeklyRequirements((current) => {
+                            const existing = current.find(
+                              (rule) => rule.tag === tag && rule.type === "min"
+                            );
+
+                            if (existing) {
+                              return current.map((rule) =>
+                                rule.tag === tag && rule.type === "min"
+                                  ? { ...rule, count: Math.min(7, rule.count + 1) }
+                                  : rule
+                              );
+                            }
+
+                            return [...current, { tag, type: "min", count: 1 }];
+                          })
+                        }
+                      >
+                        + MINST {tag}
+                      </button>
+
+                      <button
+                        className="tag-button"
+                        disabled={weeklyRequirements.some(
+                          (rule) => rule.tag === tag && rule.type === "min"
+                        )}
+                        onClick={() =>
+                          setWeeklyRequirements((current) => {
+                            const existing = current.find(
+                              (rule) => rule.tag === tag && rule.type === "max"
+                            );
+
+                            if (existing) {
+                              return current.map((rule) =>
+                                rule.tag === tag && rule.type === "max"
+                                  ? { ...rule, count: Math.min(7, rule.count + 1) }
+                                  : rule
+                              );
+                            }
+
+                            return [...current, { tag, type: "max", count: 1 }];
+                          })
+                        }
+                      >
+                        + MAX {tag}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
               <div className="settings-panel pixel-card inner danger-panel">
                 <h3>DANGER ZONE</h3>
                 <button
@@ -886,6 +1064,7 @@ export default function App() {
           <div>
             <p>PLAYER: {user.email ?? "PLAYER"}</p>
             <h1>🍳 MATPLANERAREN</h1>
+            <p>{dishes.length} RÄTTER I ARSENALEN</p>
           </div>
           <div className="topbar-actions">
             <button className="primary-button" onClick={regenerateSchedule} disabled={dishes.length < 3}><Shuffle size={16} /> GENERERA MÅNAD</button>
@@ -937,11 +1116,71 @@ export default function App() {
 
             <div className="card dish-list-card pixel-card">
               <h2><Utensils size={20} /> MINA MATRÄTTER</h2>
+
+              <div className="dish-controls pixel-card inner">
+                <div className="start-mode-row">
+                  <button
+                    className={dishSortMode === "newest" ? "view-button active" : "view-button"}
+                    onClick={() => setDishSortMode("newest")}
+                  >
+                    SENAST
+                  </button>
+
+                  <button
+                    className={dishSortMode === "nameAsc" ? "view-button active" : "view-button"}
+                    onClick={() => setDishSortMode("nameAsc")}
+                  >
+                    A–Ö
+                  </button>
+
+                  <button
+                    className={dishSortMode === "nameDesc" ? "view-button active" : "view-button"}
+                    onClick={() => setDishSortMode("nameDesc")}
+                  >
+                    Ö–A
+                  </button>
+
+                  <button
+                    className={dishSortMode === "fatigue" ? "view-button active" : "view-button"}
+                    onClick={() => setDishSortMode("fatigue")}
+                  >
+                    TRÖTTHET
+                  </button>
+
+                  <button
+                    className={dishSortMode === "difficulty" ? "view-button active" : "view-button"}
+                    onClick={() => setDishSortMode("difficulty")}
+                  >
+                    SVÅRIGHET
+                  </button>
+                </div>
+
+                <div className="tag-list">
+                  <button
+                    className={dishTagFilter === "all" ? "tag-button active" : "tag-button"}
+                    onClick={() => setDishTagFilter("all")}
+                  >
+                    ALLA
+                  </button>
+
+                  {allTags.map((tag) => (
+                    <button
+                      key={`filter-${tag}`}
+                      className={dishTagFilter === tag ? "tag-button active" : "tag-button"}
+                      onClick={() => setDishTagFilter(tag)}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+
+              </div>
+
               {dishes.length === 0 ? (
                 <div className="empty-box"><div className="pixel-food">🍜</div><h3>INGA RÄTTER ÄN</h3><p>BÖRJA MED ATT LÄGGA TILL ELLER IMPORTERA FAVORITER.</p></div>
               ) : (
                 <div className="dish-list">
-                  {dishes.map((dish) => (
+                  {sortedDishes.map((dish) => (
                     <div key={dish.id} className="dish-card pixel-card inner">
                       <div className="dish-card-header">
                         <div>
@@ -978,7 +1217,7 @@ export default function App() {
                 {weeklySchedule.map((weekGroup) => (
                   <div key={weekGroup.week} className="week-block pixel-card inner">
                     <h3>VECKA {weekGroup.week}</h3>
-                    <div className="week-days-row">{weekGroup.items.map((item, index) => renderDayCard(item, index, true))}</div>
+                    <div className="week-days-wrap">{weekGroup.items.map((item, index) => renderDayCard(item, index, true))}</div>
                   </div>
                 ))}
               </div>

@@ -59,18 +59,40 @@ export function scoreDish(dish, date, previousDish, recentDishes = [], recentTag
   return score;
 }
 
-export function chooseBestDish({ dishes, date, previousDish, schedule, index, dayRules, forcedTag, excludeDishId, tuning }) {
-  const recentDishes = schedule.slice(Math.max(0, index - 7), index).map((item) => item.dish);
+export function chooseBestDish({
+  dishes,
+  date,
+  previousDish,
+  schedule,
+  index,
+  dayRules,
+  forcedTag,
+  forcedTags = [],
+  excludeDishId,
+  tuning,
+}) {
+  const recentDishes = schedule
+    .slice(Math.max(0, index - 7), index)
+    .map((item) => item.dish);
+
   const recentTags = schedule
     .slice(Math.max(0, index - 6), index)
     .flatMap((item) => item.dish?.tags ?? []);
 
   let pool = [...dishes];
 
-  if (forcedTag) {
-    pool = pool.filter((dish) => dish.tags.includes(forcedTag));
+  const activeForcedTags =
+    forcedTags.length > 0 ? forcedTags : forcedTag ? [forcedTag] : [];
+
+  if (activeForcedTags.length > 0) {
+    pool = pool.filter((dish) =>
+      dish.tags.some((tag) => activeForcedTags.includes(tag))
+    );
   } else {
-    const allowed = pool.filter((dish) => isDishAllowedForDate(dish, date, dayRules));
+    const allowed = pool.filter((dish) =>
+      isDishAllowedForDate(dish, date, dayRules)
+    );
+
     if (allowed.length > 0) pool = allowed;
   }
 
@@ -83,25 +105,71 @@ export function chooseBestDish({ dishes, date, previousDish, schedule, index, da
   return pool
     .map((dish) => ({
       dish,
-      score: scoreDish(dish, date, previousDish, recentDishes, recentTags, tuning) + (forcedTag ? 50 : 0),
+      score:
+        scoreDish(dish, date, previousDish, recentDishes, recentTags, tuning) +
+        (activeForcedTags.length > 0 ? 50 : 0),
     }))
     .sort((a, b) => b.score - a.score)[0].dish;
 }
 
-export function generateSchedule(dishes, days, dayRules, tuning = DEFAULT_TUNING) {
+export function generateSchedule(
+  dishes,
+  days,
+  dayRules,
+  tuning = DEFAULT_TUNING,
+  weeklyRequirements = []
+) {
   if (!dishes.length) return [];
+
   const schedule = [];
 
   days.forEach((date, index) => {
     const previousDish = schedule[index - 1]?.dish;
+
+    const weekStartIndex = Math.floor(index / 7) * 7;
+    const currentWeekItems = schedule.slice(weekStartIndex, index);
+
+    let requiredTagForToday = "";
+
+    let availableDishes = [...dishes];
+
+    for (const requirement of weeklyRequirements) {
+      const currentCount = currentWeekItems.filter((item) =>
+        item.dish?.tags?.includes(requirement.tag)
+      ).length;
+
+      if (requirement.type === "max" && currentCount >= requirement.count) {
+        availableDishes = availableDishes.filter(
+          (dish) => !dish.tags.includes(requirement.tag)
+        );
+      }
+    }
+
+    for (const requirement of weeklyRequirements) {
+      if (requirement.type !== "min") continue;
+
+      const currentCount = currentWeekItems.filter((item) =>
+        item.dish?.tags?.includes(requirement.tag)
+      ).length;
+
+      const daysLeftInWeek = 7 - (index - weekStartIndex);
+      const stillNeeded = requirement.count - currentCount;
+
+      if (stillNeeded >= daysLeftInWeek) {
+        requiredTagForToday = requirement.tag;
+        break;
+      }
+    }
+
     const dish = chooseBestDish({
-      dishes,
+      dishes: availableDishes,
       date,
       previousDish,
       schedule,
       index,
       dayRules,
       tuning,
+      forcedTag: requiredTagForToday,
     });
 
     schedule.push({
@@ -109,7 +177,7 @@ export function generateSchedule(dishes, days, dayRules, tuning = DEFAULT_TUNING
       date,
       dish,
       downvoted: false,
-      forcedTag: "",
+      forcedTag: requiredTagForToday,
       manuallyForced: false,
     });
   });
